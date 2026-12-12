@@ -1,1 +1,115 @@
-# Raspi_bare-metal
+# Raspberry Pi Zero WH ベアメタル 落ち物パズルゲーム
+
+Raspberry Pi Zero WH（BCM2835 / ARM1176JZF-S）を **OS なし（ベアメタル）** で動かし、
+HDMI に画面を描画し、USB キーボードで操作する落ち物パズルゲームです。UART に
+ログを出力します。
+
+## 機能
+
+- **HDMI による画面描画**: VideoCore のメールボックス（レガシー FB、チャネル 1）で
+  640x480 / 32bpp のフレームバッファを確保し、ピクセルを直接描画。
+- **USB キーボード入力**: 成熟した C の USB ホストドライバ
+  [USPi](https://github.com/rsta2/uspi) を統合（raw HID レポート方式）。
+- **UART ログ出力**: PL011 UART0（GPIO14/15）115200 8N1。
+
+## リポジトリ構成
+
+```
+boot/                  SDカードのブートパーティション内容
+  bootcode.bin         ファームウェア（raspberrypi/firmware）
+  start.elf            〃
+  fixup.dat            〃
+  config.txt           起動設定
+  kernel.img           ビルド生成物（ここへ出力）
+include/               自作カーネルのヘッダ
+src/                   自作カーネルのソース
+  boot.S               エントリ・例外ベクタ・IRQ スタブ
+  kernel.c             メインループ / 起動順序
+  uart.c               PL011 UART0
+  timer.c              システムタイマ・HZ カーネルタイマ
+  interrupts.c         BCM2835 割り込みコントローラ
+  mailbox.c            メールボックス（チャネル 1 / 8）
+  framebuffer.c        フレームバッファ取得
+  gfx.c / font.h       描画プリミティブ / 8x8 フォント
+  libc.c               最小 mem/str/printf
+  malloc.c             簡易ヒープ（バケット・フリーリスト）
+  uspios.c             USPi が要求する環境関数（グルー）
+  keyboard.c           USPi raw キーボードのラップ
+  game.c               ゲーム本体（盤面・回転・消去・描画）
+third_party/uspi/      ベンダリングした USPi（lib + include）
+link.ld                リンカスクリプト（0x8000 起点）
+Makefile               ビルドスクリプト
+tools/deploy.ps1       SD カードへ boot/ をコピーするヘルパ
+```
+
+## 必要なもの
+
+- Windows / MSYS2（または Linux）と `mingw32-make`
+- ARM クロスコンパイラ `arm-none-eabi-gcc`（README 執筆時は
+  Arm GNU Toolchain 15.3 で確認）
+- Raspberry Pi Zero WH 本体、HDMI ケーブル、USB キーボード（USB OTG 変換 or ハブ）、microSD
+
+## ビルド
+
+```bash
+mingw32-make          # -> boot/kernel.img を生成
+mingw32-make clean
+```
+
+成功すると `boot/kernel.img` ができます。
+
+## SD カード準備と起動
+
+1. microSD を **FAT32** にフォーマットします（先頭に単一の FAT32 パーティション）。
+2. `boot/` の中身（`bootcode.bin`, `start.elf`, `fixup.dat`, `config.txt`,
+   `kernel.img`）を **SD のルート** にコピーします。
+
+   ```powershell
+   # 例: SD が D: ドライブの場合
+   .\tools\deploy.ps1 D:
+   ```
+
+   あるいは手動で `boot/` の 5 ファイルをコピーしても同じです。
+
+3. SD を Raspberry Pi Zero WH に挿し、HDMI と USB キーボードを接続して電源を入れます。
+
+> Pi Zero（ARMv6）は `kernel.img` を 0x8000 にロードして実行します
+> （`kernel7.img` などは不要）。
+
+## UART ログ
+
+3.3V レベルの USB-シリアル変換アダプタを接続すると、起動メッセージと
+USPi のログを確認できます。**5V は絶対に接続しないでください。**
+
+| アダプタ側 | Raspberry Pi 側 |
+|---|---|
+| GND | GND（例: ピン 6） |
+| TXD | GPIO15 / UART0 RXD（ピン 10） |
+| RXD | GPIO14 / UART0 TXD（ピン 8） |
+
+設定: **115200 baud, 8N1**。
+
+## 操作
+
+| キー | 動作 |
+|---|---|
+| ← / → | 左右に移動（長押しでリピート） |
+| ↓ | ソフトドロップ（長押しでリピート） |
+| ↑ / X | 時計回りに回転 |
+| Z | 反時計回りに回転 |
+| Space | ハードドロップ |
+| P | ポーズ / 再開 |
+| R | リスタート |
+
+## ライセンス
+
+- 自作コード（`src/`, `include/`, `Makefile`, `link.ld` など）: **MIT License**
+- `third_party/uspi/`: **GPL v3**（Copyright (C) R. Stange）
+  - USPi をリンクした `kernel.img` 全体は GPL v3 の支配下になります。再配布の際は
+    USPi のソース（本リポジトリに同梱）を合わせて提供してください。
+  - ソース取得元: https://github.com/rsta2/uspi （commit
+    `80146e0c434d6a2111924af31dff3cfccdded20e`）
+- `boot/` のファームウェア: Raspberry Pi ファームウェア
+  （https://github.com/raspberrypi/firmware）
+- `include/font.h` の 8x8 フォント: パブリックドメイン
+  （https://github.com/dhepper/font8x8）

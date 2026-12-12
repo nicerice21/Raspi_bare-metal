@@ -1,0 +1,12 @@
+# Raspberry Pi Zero WH bare-metal config.txt
+#
+# This file lives in the root of the boot partition (FAT32) along with
+# bootcode.bin, fixup.dat, start.elf and kernel.img.
+
+# Reserving less GPU memory leaves the rest for the ARM. The game uses a
+# 640x480x32 framebuffer (~1.2 MB), so 64 MB is plenty.
+gpu_mem=64
+
+# Always drive the HDMI output, even if the display does not report hotplug.
+hdmi_force_hotplug=1
+config_hdmi_boost=4
