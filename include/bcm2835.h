@@ -127,8 +127,9 @@ static inline void mmio_write(uint32_t addr, uint32_t value)
 #define MAILBOX_BASE    (PERIPHERAL_BASE + 0xB880u)
 
 #define MAILBOX_READ    (MAILBOX_BASE + 0x00u)
-#define MAILBOX_STATUS  (MAILBOX_BASE + 0x18u)
+#define MAILBOX_STATUS  (MAILBOX_BASE + 0x18u)   /* read mailbox status (EMPTY) */
 #define MAILBOX_WRITE   (MAILBOX_BASE + 0x20u)
+#define MAILBOX_WRITE_STATUS (MAILBOX_BASE + 0x38u) /* write mailbox status (FULL) */
 
 #define MAILBOX_STATUS_EMPTY  0x40000000u
 #define MAILBOX_STATUS_FULL   0x80000000u

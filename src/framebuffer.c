@@ -48,12 +48,18 @@ int framebuffer_init(uint32_t width, uint32_t height, uint32_t depth)
         return -2;
     }
 
-    s_fb_addr = ARM_ADDRESS(s_info.ptr);
+    /* The VC returns the buffer as its L2-cached bus alias (0x4...). Write to
+     * it through the uncached alias (0xC...| offset) so every store goes
+     * straight to SDRAM and the display controller always sees the latest
+     * frame. With the ARM L1 cache off this is simply a matter of using the
+     * non-cached window. */
+    s_fb_addr = (s_info.ptr & 0x3FFFFFFFu) | GPU_UNCACHED_BASE;
     s_initialized = 1;
     return 0;
 }
 
 uint32_t framebuffer_address(void) { return s_fb_addr; }
+uint32_t framebuffer_raw_pointer(void) { return s_info.ptr; }
 uint32_t framebuffer_width(void)   { return s_info.width; }
 uint32_t framebuffer_height(void)  { return s_info.height; }
 uint32_t framebuffer_pitch(void)   { return s_info.pitch; }

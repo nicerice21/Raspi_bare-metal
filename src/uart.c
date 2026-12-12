@@ -2,6 +2,7 @@
  * uart.c - PL011 UART0 (GPIO14 = TXD, GPIO15 = RXD) at 115200 8N1
  */
 #include "bcm2835.h"
+#include "mailbox.h"
 #include "uart.h"
 
 static void gpio_set_function(unsigned int pin, unsigned int function)
@@ -48,9 +49,20 @@ void uart_init(void)
     /* Clear any pending interrupts. */
     mmio_write(UART0_ICR, 0x7FF);
 
-    /* Baud rate = UART0_CLOCK_HZ / (16 * 115200). IBD = 1, FBD = 40. */
-    mmio_write(UART0_IBRD, 1);
-    mmio_write(UART0_FBRD, 40);
+    /* Baud rate = UART clock / (16 * 115200). Query the real UART clock
+     * from the firmware instead of hard-coding it (it may be 3 MHz or
+     * 48 MHz depending on the firmware configuration). */
+    {
+        uint32_t clock = mailbox_get_clock_rate(2);   /* clock id 2 = UART */
+        uint32_t divider;
+        if (clock == 0) {
+            clock = UART0_CLOCK_HZ;   /* fall back to 3 MHz */
+        }
+        /* divider in fixed point: upper 6 bits -> IBRD, lower 6 -> FBRD. */
+        divider = (uint32_t)(((uint64_t)clock << 6) / (16u * 115200u));
+        mmio_write(UART0_IBRD, divider >> 6);
+        mmio_write(UART0_FBRD, divider & 0x3Fu);
+    }
 
     /* 8 data bits, no parity, FIFO enabled. */
     mmio_write(UART0_LCRH, (1u << 4) | (1u << 5) | (1u << 6));

@@ -27,6 +27,7 @@
 #include "interrupts.h"
 #include "framebuffer.h"
 #include "gfx.h"
+#include "mailbox.h"
 #include "malloc.h"
 #include "keyboard.h"
 #include "game.h"
@@ -83,6 +84,11 @@ static void led_panic(void)
 #define REPEAT_START_US  220000u
 #define REPEAT_RATE_US    45000u
 
+/* USB keyboard support. When no USB device is connected, USPi's very first
+ * DWC register read can stall the ARM (the controller is unpowered), so USB
+ * init is OFF by default. Set to 1 (and connect a keyboard) to enable it. */
+#define ENABLE_USB_KEYBOARD 0
+
 void kernel_main(void)
 {
     /* Earliest possible liveness signal: light the LED first thing. */
@@ -95,6 +101,9 @@ void kernel_main(void)
     uart_puts("\r\n============================================\r\n");
     uart_puts(" Raspi Zero bare-metal falling-block game\r\n");
     uart_puts("============================================\r\n");
+    uart_puts(" UART controls: a/d=left/right  s=soft drop\r\n");
+    uart_puts("                w/x=rotate cw  z=rotate ccw  space=hard drop\r\n");
+    uart_puts("                p=pause  r=restart\r\n");
     led_blink(1);                     /* UART OK */
 
     malloc_init();
@@ -105,34 +114,53 @@ void kernel_main(void)
     }
     gfx_init();
     {
-        char buf[64];
-        snprintf(buf, sizeof buf, "Framebuffer: %u x %u, pitch %u, base 0x%08x\r\n",
+        char buf[80];
+        snprintf(buf, sizeof buf,
+                 "Framebuffer: %u x %u, pitch %u, depth %u, raw 0x%08x, base 0x%08x\r\n",
                  framebuffer_width(), framebuffer_height(),
-                 framebuffer_pitch(), framebuffer_address());
+                 framebuffer_pitch(), framebuffer_depth(),
+                 framebuffer_raw_pointer(), framebuffer_address());
         uart_puts(buf);
     }
+
     led_blink(2);                     /* framebuffer OK */
 
     interrupts_init();
-    timer_init();
-    led_blink(3);                     /* timer/IRQ OK */
+    led_blink(3);                     /* ready */
 
-    /* USB keyboard power and enumeration. */
+#if ENABLE_USB_KEYBOARD
+    timer_init();
     irq_enable_cpu();
+
+    /* Power the USB host controller BEFORE USPi reads its registers: reading
+     * an unpowered DWC register hangs the ARM (no timeout possible). */
+    uart_puts("powering USB on...\r\n");
+    {
+        int pon = mailbox_set_power_state(3, 1);
+        char buf[40];
+        snprintf(buf, sizeof buf, "USB power: %s\r\n", pon ? "on" : "failed");
+        uart_puts(buf);
+    }
+
     uart_puts("Initializing USB...\r\n");
     if (!USPiInitialize()) {
         uart_puts("ERROR: USPiInitialize failed\r\n");
-        led_blink(5);                 /* USB failed (game runs w/o input) */
+        led_blink(5);
     } else if (USPiKeyboardAvailable()) {
         keyboard_init();
         uart_puts("Keyboard ready\r\n");
-        led_blink(4);                 /* USB + keyboard OK */
+        led_blink(4);
     } else {
         uart_puts("WARNING: no USB keyboard found\r\n");
-        led_blink(4);                 /* USB up, no keyboard */
+        led_blink(4);
     }
+#else
+    uart_puts("USB keyboard disabled (no USB device, IRQs off)\r\n");
+#endif
 
     game_init();
+
+    uart_puts("game running\r\n");
 
     /* Fully booted: LED stays on. */
     led_set(true);
@@ -145,6 +173,44 @@ void kernel_main(void)
         uint32_t now = systimer_us();
 
         keyboard_poll();
+
+        /* UART input (fallback when no USB keyboard). Drain all pending
+         * characters and map them to game actions. */
+        {
+            int c;
+            while ((c = uart_getc()) >= 0) {
+                uart_putc((char)c);   /* echo so the terminal shows what was typed */
+                switch (c) {
+                case 'a': case 'A': case 'j': case 'J': case 'h': case 'H':
+                    game_move_left();
+                    break;
+                case 'd': case 'D': case 'l': case 'L':
+                    game_move_right();
+                    break;
+                case 's': case 'S': case 'k': case 'K':
+                case '\r': case '\n':
+                    game_soft_drop();
+                    break;
+                case 'w': case 'W': case 'x': case 'X':
+                    game_rotate_cw();
+                    break;
+                case 'z': case 'Z':
+                    game_rotate_ccw();
+                    break;
+                case ' ':
+                    game_hard_drop();
+                    break;
+                case 'p': case 'P':
+                    game_toggle_pause();
+                    break;
+                case 'r': case 'R':
+                    game_restart();
+                    break;
+                default:
+                    break;
+                }
+            }
+        }
 
         /* Discrete (edge) inputs. */
         if (keyboard_pressed(KBD_UP) || keyboard_pressed(KBD_X)) {

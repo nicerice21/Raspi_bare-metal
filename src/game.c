@@ -76,7 +76,7 @@ static uint32_t lines;
 static uint32_t level;
 
 static int state;
-static uint32_t last_tick;
+static uint32_t last_us;
 static uint32_t gravity_acc;
 
 static uint32_t rng_state;
@@ -308,7 +308,6 @@ void game_render(void)
             }
         }
     }
-
     /* Locked cells. */
     for (y = 0; y < GAME_ROWS; y++) {
         for (x = 0; x < GAME_COLS; x++) {
@@ -346,7 +345,6 @@ void game_render(void)
             }
         }
     }
-
     /* Panel. */
     gfx_draw_text(PANEL_X, 16, "NEXT", COLOR_TEXT, 2);
 
@@ -408,7 +406,7 @@ void game_init(void)
     lines = 0;
     level = 1;
     state = STATE_PLAYING;
-    last_tick = 0;
+    last_us = 0;
     gravity_acc = 0;
 
     cur_type = random_piece();
@@ -422,15 +420,17 @@ void game_init(void)
 
 void game_poll(void)
 {
-    uint32_t now = g_tick_ms;
+    /* Gravity is driven by the free-running system timer (polled), so the
+     * game does not depend on an interrupt. Times are in microseconds. */
+    uint32_t now = systimer_us();
 
-    if (last_tick == 0) {
-        last_tick = now;
+    if (last_us == 0) {
+        last_us = now;
         return;
     }
 
-    uint32_t dt = now - last_tick;
-    last_tick = now;
+    uint32_t dt = now - last_us;
+    last_us = now;
 
     if (state != STATE_PLAYING) {
         return;
@@ -438,8 +438,8 @@ void game_poll(void)
 
     gravity_acc += dt;
     bool changed = false;
-    while (gravity_acc >= level_interval_ms()) {
-        gravity_acc -= level_interval_ms();
+    while (gravity_acc >= level_interval_ms() * 1000u) {
+        gravity_acc -= level_interval_ms() * 1000u;
         if (try_move(0, 1)) {
             changed = true;
         } else {
@@ -528,7 +528,7 @@ void game_toggle_pause(void)
         state = STATE_PLAYING;
         /* reset the gravity clock so the piece doesn't drop while paused */
         gravity_acc = 0;
-        last_tick = 0;
+        last_us = 0;
     }
     game_render();
 }

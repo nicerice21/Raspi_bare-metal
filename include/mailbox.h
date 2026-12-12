@@ -16,4 +16,7 @@ int mailbox_set_power_state(uint32_t device_id, uint32_t on);
 /* Read the board Ethernet MAC address (6 bytes). Returns 1 on success. */
 int mailbox_get_mac_address(uint8_t mac[6]);
 
+/* Read a clock rate in Hz (clock id 2 = UART). Returns 0 on failure. */
+uint32_t mailbox_get_clock_rate(uint32_t clock_id);
+
 #endif /* MAILBOX_H */

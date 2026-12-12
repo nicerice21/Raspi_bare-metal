@@ -67,7 +67,8 @@ void gfx_draw_char(int x, int y, char c, uint32_t color, int scale)
     for (row = 0; row < FONT_HEIGHT; row++) {
         uint8_t bits = glyph[row];
         for (col = 0; col < FONT_WIDTH; col++) {
-            if (bits & (0x80u >> col)) {
+            /* font8x8_basic stores row bits with bit 0 = leftmost pixel. */
+            if (bits & (1u << col)) {
                 gfx_fill_rect(x + col * scale, y + row * scale, scale, scale, color);
             }
         }

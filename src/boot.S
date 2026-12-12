@@ -28,6 +28,30 @@ _start:
     orr     r0, r0, #0xC0        /* mask IRQ (0x80) + FIQ (0x40) */
     msr     cpsr_c, r0
 
+    /*
+     * Explicitly disable the MMU and the L1 caches, and select the LOW
+     * exception vectors (0x00000000), where our vector table is copied.
+     * The GPU firmware may leave caches on and/or SCTLR.V set (high vectors);
+     * the latter would route interrupts/faults to the unmapped 0xFFFF0000
+     * range and hang silently. Also drop the alignment-fault and branch
+     * prediction bits so plain bare-metal C behaves predictably.
+     */
+    mrc     p15, 0, r0, c1, c0, 0   /* SCTLR */
+    bic     r0, r0, #0x0001         /* clear M  (MMU)          */
+    bic     r0, r0, #0x0002         /* clear A  (align faults) */
+    bic     r0, r0, #0x0004         /* clear C  (data cache)   */
+    bic     r0, r0, #0x0008         /* clear W  (write buffer) */
+    bic     r0, r0, #0x0800         /* clear Z  (branch pred)  */
+    bic     r0, r0, #0x1000         /* clear I  (instr cache)  */
+    bic     r0, r0, #0x2000         /* clear V  (LOW vectors)  */
+    mcr     p15, 0, r0, c1, c0, 0
+    mov     r0, #0
+    mcr     p15, 0, r0, c7, c5, 0   /* invalidate I-cache            */
+    mcr     p15, 0, r0, c7, c6, 0   /* invalidate D-cache            */
+    mcr     p15, 0, r0, c8, c7, 0   /* invalidate TLB                */
+    mcr     p15, 0, r0, c7, c10, 4  /* data synchronization barrier  */
+    mcr     p15, 0, r0, c7, c5, 4   /* flush prefetch buffer        */
+
     /* Copy the exception vector table (8 words) to 0x00000000. */
     ldr     r1, =vectors
     ldmia   r1!, {r2-r9}
