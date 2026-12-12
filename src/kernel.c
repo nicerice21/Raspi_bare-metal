@@ -1,8 +1,21 @@
 /*
  * kernel.c - bare-metal falling-block game on the Raspberry Pi Zero WH
  *
- * Bring-up order: UART -> heap -> framebuffer -> interrupts/timer -> USB
- * keyboard (USPi) -> game loop.
+ * Bring-up order: LED -> UART -> heap -> framebuffer -> interrupts/timer ->
+ * USB keyboard (USPi) -> game loop.
+ *
+ * The on-board ACT LED (active-low, GPIO47) is used as an early boot/progress
+ * indicator so a bare board can be checked quickly, before HDMI/UART/USB are
+ * verified:
+ *
+ *   on (~0.1 s after reset)   kernel is executing
+ *   1 blink                   UART initialized
+ *   2 blinks                  framebuffer acquired (HDMI)
+ *   3 blinks                  timer + interrupt controller initialized
+ *   4 blinks                  USB initialized
+ *   5 blinks                  USB initialization failed (game still runs)
+ *   fast blink (forever)      fatal error (e.g. framebuffer failed)
+ *   solid on                  fully booted, game running
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -14,20 +27,19 @@
 #include "interrupts.h"
 #include "framebuffer.h"
 #include "gfx.h"
-#include "mailbox.h"
 #include "malloc.h"
 #include "keyboard.h"
 #include "game.h"
 #include "libc.h"
 
 /* ------------------------------------------------------------------ */
-/* ACT LED heartbeat (active-low, GPIO47 on the Pi Zero / Zero W)      */
+/* ACT LED (active-low, GPIO47 on the Pi Zero / Zero W)                */
 /* ------------------------------------------------------------------ */
 
 static void led_init(void)
 {
     uint32_t v = mmio_read(GPFSEL4);
-    v &= ~(7u << 21);        /* GPIO47 func field */
+    v &= ~(7u << 21);        /* GPIO47 function select field */
     v |= (1u << 21);         /* output */
     mmio_write(GPFSEL4, v);
     mmio_write(GPSET1, 1u << 15);   /* off (active-low) */
@@ -36,9 +48,31 @@ static void led_init(void)
 static void led_set(bool on)
 {
     if (on) {
-        mmio_write(GPCLR1, 1u << 15);   /* drive low -> LED on */
+        mmio_write(GPCLR1, 1u << 15);   /* drive low  -> LED on */
     } else {
         mmio_write(GPSET1, 1u << 15);   /* drive high -> LED off */
+    }
+}
+
+static void led_blink(int count)
+{
+    int i;
+    for (i = 0; i < count; i++) {
+        led_set(true);
+        timer_wait_ms(80);
+        led_set(false);
+        timer_wait_ms(120);
+    }
+}
+
+/* Continuous fast blink; never returns. */
+static void led_panic(void)
+{
+    for (;;) {
+        led_set(true);
+        timer_wait_ms(150);
+        led_set(false);
+        timer_wait_ms(150);
     }
 }
 
@@ -51,65 +85,64 @@ static void led_set(bool on)
 
 void kernel_main(void)
 {
+    /* Earliest possible liveness signal: light the LED first thing. */
+    led_init();
+    led_set(true);
+    timer_wait_ms(120);
+    led_set(false);
+
     uart_init();
     uart_puts("\r\n============================================\r\n");
     uart_puts(" Raspi Zero bare-metal falling-block game\r\n");
     uart_puts("============================================\r\n");
+    led_blink(1);                     /* UART OK */
 
     malloc_init();
 
     if (framebuffer_init(640, 480, 32) != 0) {
         uart_puts("ERROR: framebuffer init failed\r\n");
-        for (;;) {
-            /* halt */
-        }
+        led_panic();                  /* fatal: fast blink forever */
     }
     gfx_init();
-    uart_puts("Framebuffer: ");
     {
         char buf[64];
-        snprintf(buf, sizeof buf, "%u x %u, pitch %u, base 0x%08x\r\n",
+        snprintf(buf, sizeof buf, "Framebuffer: %u x %u, pitch %u, base 0x%08x\r\n",
                  framebuffer_width(), framebuffer_height(),
                  framebuffer_pitch(), framebuffer_address());
         uart_puts(buf);
     }
+    led_blink(2);                     /* framebuffer OK */
 
     interrupts_init();
     timer_init();
-
-    led_init();
+    led_blink(3);                     /* timer/IRQ OK */
 
     /* USB keyboard power and enumeration. */
     irq_enable_cpu();
-
     uart_puts("Initializing USB...\r\n");
     if (!USPiInitialize()) {
         uart_puts("ERROR: USPiInitialize failed\r\n");
+        led_blink(5);                 /* USB failed (game runs w/o input) */
     } else if (USPiKeyboardAvailable()) {
         keyboard_init();
         uart_puts("Keyboard ready\r\n");
+        led_blink(4);                 /* USB + keyboard OK */
     } else {
         uart_puts("WARNING: no USB keyboard found\r\n");
+        led_blink(4);                 /* USB up, no keyboard */
     }
 
     game_init();
 
-    /* Main loop. */
+    /* Fully booted: LED stays on. */
+    led_set(true);
+
     uint32_t repeat_left = 0;
     uint32_t repeat_right = 0;
     uint32_t repeat_down = 0;
-    uint32_t led_last_toggle = systimer_us();
-    bool led_on = false;
 
     for (;;) {
         uint32_t now = systimer_us();
-
-        /* Heartbeat LED (1 Hz). */
-        if ((uint32_t)(now - led_last_toggle) >= 500000u) {
-            led_last_toggle = now;
-            led_on = !led_on;
-            led_set(led_on);
-        }
 
         keyboard_poll();
 
